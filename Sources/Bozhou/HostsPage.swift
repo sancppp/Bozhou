@@ -110,6 +110,14 @@ struct HostsPage: View {
                 }
             }.font(.caption).foregroundStyle(.secondary).frame(height: 28)
         }.padding(14)
+            .alert(L10n.tr("Copy the saved password?"), isPresented: Binding(
+                get: { model.passwordCopyHostID != nil }, set: { if !$0 { model.passwordCopyHostID = nil } }
+            ), presenting: model.passwordCopyHostID) { id in
+                Button(L10n.tr("Keep SSH Command"), role: .cancel) {}
+                Button(L10n.tr("Copy Password")) { model.copySSHPassword(for: id) }
+            } message: { _ in
+                Text(L10n.tr("The SSH command is on the clipboard. Paste it into your terminal first. Copying the password will replace the command."))
+            }
             .alert(L10n.tr("Delete Host?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button(L10n.tr("Cancel"), role: .cancel) {}
                 Button(L10n.tr("Delete"), role: .destructive) { if let deleting { model.deleteHost(deleting) }; deleting = nil }
@@ -159,6 +167,7 @@ struct HostsPage: View {
         if let host = row.host {
             HostMenuAction.add(L10n.tr("Quick Look"), to: menu) { showPreview(host) }
             HostMenuAction.add(L10n.tr("Connect"), to: menu) { model.connect(host) }
+            HostMenuAction.add(L10n.tr("Copy SSH Command"), to: menu) { model.copySSHCommand(host) }
             HostMenuAction.add("SFTP", to: menu) { model.sftpHost = host }
             HostMenuAction.add(L10n.tr("Details / Edit"), to: menu) { model.editorHost = host }
             let moveMenu = NSMenu()
@@ -237,6 +246,7 @@ struct HostsPage: View {
     @ViewBuilder private func hostMenu(_ host: Host) -> some View {
         Button(L10n.tr("Quick Look")) { selection = "h:" + host.id.uuidString; showPreview(host) }
         Button(L10n.tr("Connect")) { model.connect(host) }
+        Button(L10n.tr("Copy SSH Command")) { model.copySSHCommand(host) }
         Button("SFTP") { model.sftpHost = host }
         Button(L10n.tr("Details / Edit")) { model.editorHost = host }
         Menu(L10n.tr("Move to Folder")) {

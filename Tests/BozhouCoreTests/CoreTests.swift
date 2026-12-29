@@ -51,6 +51,43 @@ final class CoreTests {
         XCTAssertTrue(text.contains("StrictHostKeyChecking ask"))
         XCTAssertEqual(launch.environment["SSH_ASKPASS_REQUIRE"], "force")
     }
+    func testTerminalSSHCommand() throws {
+        let builder = ConnectionBuilder(paths: try AppPaths(root: root), askPass: "")
+        var host = Host(name: "Display name", address: "server.example", username: "ops")
+        host.password = "not-for-the-clipboard"
+        host.environment = ["TOKEN": "private-environment-value"]
+        func export(_ hops: [BozhouCore.Host] = []) throws -> String {
+            try builder.terminalCommand(for: host, hosts: hops, identities: [])
+        }
+        XCTAssertEqual(try export(), "ssh ops@server.example")
+        host.port = 2222
+        XCTAssertEqual(try export(), "ssh -p 2222 ops@server.example")
+        host.authentication = .password
+        XCTAssertEqual(try export(), "ssh -p 2222 -o PreferredAuthentications=keyboard-interactive,password ops@server.example")
+        host.authentication = .kerberos
+        XCTAssertTrue(try export().contains("GSSAPIDelegateCredentials=no"))
+        host.authentication = .agent
+        let hop = Host(name: "Gateway", address: "2001:db8::1", port: 2201, username: "jump")
+        host.jumpHosts = [hop.id]
+        XCTAssertTrue(try export([hop]).contains("-J 'jump@[2001:db8::1]:2201'"))
+        XCTAssertThrowsError(try export())
+        host.jumpHosts = []
+        var proxy = ProxyConfiguration(); proxy.host = "::1"
+        host.proxy = proxy
+        for (kind, flag) in [(ProxyKind.socks5, "5"), (.http, "connect")] {
+            host.proxy?.kind = kind
+            XCTAssertTrue(try export().contains("/usr/bin/nc -X \(flag) -x"))
+        }
+        host.proxy = nil
+        host.forwards = [LocalForward(localPort: 1234), LocalForward(localPort: 4321, enabled: false)]
+        XCTAssertTrue(try export().contains("-L 127.0.0.1:1234:127.0.0.1:80"))
+        XCTAssertTrue(try !export().contains("4321"))
+        host.authentication = .identity
+        XCTAssertThrowsError(try export())
+        host.authentication = .agent; host.username += "\n"
+        XCTAssertThrowsError(try export())
+    }
+
     func testRejectsCyclesAndInjection() throws {
         let builder = ConnectionBuilder(paths: try AppPaths(root: root), askPass: "")
         var host = Host(name: "bad", address: "host\nProxyCommand touch /tmp/oops")

@@ -122,6 +122,55 @@ struct NativeHostsTests {
         precondition(clickMS < 200, "Single click must not wait for the system double-click interval")
         settle()
         precondition(window.firstResponder === table)
+        let menuTitle = L10n.tr("Copy SSH Command")
+        let firstHostRow = table.rows.firstIndex { $0.host != nil }!
+        let point = table.convert(NSPoint(x: 150, y: table.rect(ofRow: firstHostRow).midY), to: nil)
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                                            clickCount: 1, pressure: 1)!
+        let menu = table.menu(for: rightClick)
+        precondition(table.selectedRow == firstHostRow && menu?.item(withTitle: menuTitle) != nil)
+        precondition(table.rowMenu?(table.rows[0]).item(withTitle: menuTitle) == nil)
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        var copiedHost = table.rows[firstHostRow].host!
+        model.copySSHCommand(copiedHost, to: clipboard)
+        precondition(clipboard.string(forType: .string) == "ssh root@127.0.0.1" && model.sessions.isEmpty)
+        precondition(model.passwordCopyHostID == nil)
+        let originalHost = copiedHost
+        copiedHost.authentication = .password
+        model.copySSHCommand(copiedHost, to: clipboard)
+        precondition(model.passwordCopyHostID == nil)
+        copiedHost.password = UUID().uuidString
+        try model.saveHost(copiedHost)
+        model.copySSHCommand(copiedHost, to: clipboard)
+        let passwordCommand = clipboard.string(forType: .string)!
+        precondition(model.passwordCopyHostID == copiedHost.id && !passwordCommand.contains(copiedHost.password))
+        settle()
+        func button(_ title: String, in view: NSView) -> NSButton? {
+            if let b = view as? NSButton, b.title == title { return b }
+            for subview in view.subviews { if let b = button(title, in: subview) { return b } }
+            return nil
+        }
+        let prompt = window.attachedSheet!.contentView!
+        precondition(button(L10n.tr("Copy Password"), in: prompt) != nil)
+        button(L10n.tr("Keep SSH Command"), in: prompt)!.performClick(nil)
+        settle()
+        precondition(model.passwordCopyHostID == nil && clipboard.string(forType: .string) == passwordCommand)
+        model.copySSHCommand(copiedHost, to: clipboard)
+        model.copySSHPassword(for: model.passwordCopyHostID!, to: clipboard)
+        precondition(clipboard.string(forType: .string) == copiedHost.password)
+        precondition(clipboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
+        model.passwordCopyHostID = nil
+        try model.saveHost(originalHost)
+        copiedHost = originalHost
+        model.copySSHCommand(copiedHost, to: clipboard)
+        print("PASS password confirmation: opt-in, cancellation, concealed clipboard, no prompt for a missing password or agent")
+        copiedHost.jumpHosts = [UUID()]
+        model.copySSHCommand(copiedHost, to: clipboard)
+        precondition(model.error != nil && clipboard.string(forType: .string) == "ssh root@127.0.0.1")
+        model.error = nil
+        print("PASS host context menu and single-line clipboard export; failed export preserves clipboard")
         print("PASS native single click selects synchronously: \(Int(clickMS)) ms")
         try captureSelection("visible")
         model.search = "no-matching-host-fixture"

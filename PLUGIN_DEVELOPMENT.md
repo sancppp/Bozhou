@@ -8,7 +8,6 @@
 | --- | --- |
 | BozhouCore | 工作空间持久化、PluginSettings、受限 MetadataSubject 和元数据模型 |
 | BozhouExtensions | BozhouPlugin、PluginCapability、PluginRegistry、PluginContext、MetadataCoordinator |
-| BozhouNightHawk | NightHawk 描述与默认设置、本地 CLI/SSO、schema 查询、关联验证、限速、字段展开 |
 | Bozhou | 组合注册、通用设置界面、能力消费和结果持久化 |
 
 供应商的可执行文件发现、环境名、默认值、绑定字段说明和错误解释均放在插件模块。核心与通用界面不导入供应商模块，也不比较供应商 ID。
@@ -48,4 +47,4 @@
 
 ## 验证
 
-运行 `bash Scripts/test.sh --unit` 和 `bash Scripts/test_metadata.sh`。修改主机界面或会话交互时运行对应原生回归。默认测试使用本地匿名 fixture；真实云查询须按 `AGENT.md` 的显式授权流程执行。
+运行 `bash Scripts/test.sh --unit` 和 `bash Scripts/test_metadata.sh`。修改主机界面或会话交互时运行对应原生回归。默认测试使用本地匿名 fixture。

@@ -2,14 +2,14 @@ import AppKit
 import SwiftUI
 import BozhouCore
 import BozhouExtensions
-import BozhouNightHawk
 
 @main
 struct NativeMetadataTests {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let model = try AppModel()
-        let provider = NightHawkProvider.identifier
+        let provider = "fixture.metadata"
+        try model.plugins.register(PreviewPlugin())
         precondition(model.settings.plugins.isEmpty)
         model.startPlugins()
         precondition(model.metadata.statuses.isEmpty)
@@ -18,20 +18,18 @@ struct NativeMetadataTests {
                                            kernel: "6.1 arm64", cpu: "Model name: Ampere Altra\nCPU(s): 8",
                                            memory: "MemAvailable: 16777216 kB", hostname: "fixture-123456")
         let fields = [
-            MetadataField(id: "ECS/id", title: "ECS › id", value: "i-fixture00001"),
-            .init(id: "ECS/detail/account", title: "ECS › 账户", value: "100"),
-            .init(id: "ENI/addresses", title: "ENI › 私网 IPv4", value: "eni-fixture00001: 192.0.2.8"),
-            .init(id: "VPC/description", title: "VPC › 描述", value: "Fictional isolated test VPC"),
-            .init(id: "ENI/tags/purpose", title: "ENI › 标签 / purpose", value: "fixture")
+            MetadataField(id: "node/id", title: "Node ID", value: "fixture-node"),
+            .init(id: "node/description", title: "Description", value: "Fictional isolated test node"),
+            .init(id: "node/purpose", title: "Purpose", value: "fixture")
         ]
         let snapshot = MetadataSnapshot(providerID: provider, subjectKey: MetadataSubject(host: host, providerID: provider).key,
-                                        resourceID: "i-fixture00001", region: "cn-test", accountID: "100",
-                                        environment: "cn", fields: fields, notices: [])
+                                        resourceID: "fixture-node", region: "test-region", accountID: "100",
+                                        environment: "test", fields: fields, notices: [])
         try model.store.save(host)
         try model.store.saveMetadata(snapshot, hostID: host.id); try model.reload()
         // The host editor was opened before the metadata reply.
         host.notes = "draft retained"; var layout = MetadataLayout()
-        layout.hidden.insert("VPC/description"); layout.move("ENI/tags/purpose", by: -1, fields: fields)
+        layout.hidden.insert("node/description"); layout.move("node/purpose", by: -1, fields: fields)
         host.metadataLayouts[provider] = layout
         try model.saveHost(host)
         host = model.hosts.first!
@@ -40,7 +38,7 @@ struct NativeMetadataTests {
         var config = PluginSettings(); config.enabled = true
         model.settings.plugins[provider] = config
         model.saveSettings()
-        precondition(model.metadata.statuses.isEmpty, "Fresh cached metadata must avoid launching the CLI")
+        precondition(model.metadata.statuses.isEmpty, "Fresh cached metadata must avoid starting another fetch")
         let loaded = try AppModel()
         precondition(loaded.settings.plugins[provider]?.enabled == true)
         precondition(loaded.hosts.first?.metadataLayouts[provider] == layout)
@@ -59,8 +57,9 @@ struct NativeMetadataTests {
             model.settings.language = language; model.saveSettings()
             // Plugin descriptors are created after language selection at application startup.
             let localized = try AppModel()
+            try localized.plugins.register(PreviewPlugin())
             let name = language.rawValue
-            precondition(localized.plugins.descriptors.first?.title == L10n.tr("Volcengine ECS metadata · NightHawk"))
+            precondition(localized.plugins.descriptors.first?.title == PreviewPlugin().descriptor.title)
             try await render(Form { PluginSettingsView() }.formStyle(.grouped).environmentObject(localized),
                        size: NSSize(width: 850, height: 530), output: output.appendingPathComponent(name + "-settings.png"))
             try await render(Form { HostMetadataEditor(host: .constant(host)) }.formStyle(.grouped).environmentObject(localized),
@@ -95,4 +94,17 @@ struct NativeMetadataTests {
         }
         window.orderOut(nil)
     }
+}
+
+private struct PreviewProvider: HostMetadataProvider {
+    let id = "fixture.metadata"
+    let title = "Fixture"
+    func fetch(_ subject: MetadataSubject, settings: PluginSettings) async throws -> MetadataSnapshot {
+        throw BozhouError.invalid("The fixture uses preloaded metadata")
+    }
+}
+
+@MainActor private final class PreviewPlugin: BozhouPlugin {
+    let descriptor = PluginDescriptor(id: "fixture.metadata", title: "Fixture")
+    let capabilities: [any PluginCapability] = [PreviewProvider()]
 }

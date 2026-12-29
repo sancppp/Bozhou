@@ -29,13 +29,6 @@ func XCTUnwrap<T>(_ value: T?) throws -> T {
 @main
 struct TestRunner {
     static func main() async {
-        if let index = CommandLine.arguments.firstIndex(of: "--verify-metadata"), CommandLine.arguments.count > index + 2 {
-            do {
-                try await MetadataLiveProbe.run(input: URL(fileURLWithPath: CommandLine.arguments[index + 1]),
-                                                output: URL(fileURLWithPath: CommandLine.arguments[index + 2]))
-            } catch { fail(error.localizedDescription) }
-            exit(failures == 0 ? 0 : 1)
-        }
         if let index = CommandLine.arguments.firstIndex(of: "--verify-update-feed"), CommandLine.arguments.count > index + 1 {
             do { try await UpdateNetworkTests.verifyPublicRelease(at: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
             catch { fail(error.localizedDescription) }
@@ -71,6 +64,7 @@ struct TestRunner {
             ("Unicode 查找、高亮范围与长输出匹配", test.testUnicodeSearchAndOutputMatching),
             ("双语资源、插值安全、英语默认与设置迁移", test.testLocalizationAndLanguageMigration),
             ("SQLite 持久化、更新、历史裁剪与独立收藏", test.testPersistenceAndHistoryRetention),
+            ("可复制的本地 SSH 命令、认证、代理和转发", test.testTerminalSSHCommand),
             ("多跳认证参数与 SSH 配置隔离", test.testChainPreservesHopSettingsAndIsolation),
             ("完整跳板/代理路径的指纹隔离与稳定性、直连兼容", test.testHostKeysFollowConnectionRoute),
             ("主机密钥变化识别、定点恢复、哈希与过期确认保护", test.testHostKeyRecoveryScopeAndStaleWarning),

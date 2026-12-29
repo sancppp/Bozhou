@@ -10,6 +10,45 @@ enum IntegrationTests {
             + TimeInterval(usage.ru_stime.tv_sec) + TimeInterval(usage.ru_stime.tv_usec) / 1_000_000
     }
 
+    private static func testExportedCommand(builder: ConnectionBuilder, root: URL, identity: Identity,
+                                            jumps: [BozhouCore.Host], target: BozhouCore.Host, askpass: URL) throws {
+        // Put only fixture trust and keys in the terminal's SSH environment.
+        let bin = root.appendingPathComponent("export-bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data(contentsOf: builder.paths.knownHosts).write(to: bin.appendingPathComponent("known_hosts"))
+        let wrapper = bin.appendingPathComponent("ssh")
+        try "#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -o UserKnownHostsFile=known_hosts \"$@\"\n"
+            .write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+        var key = identity
+        key.privateKeyPath = bin.appendingPathComponent("测试 key's $copy").path
+        try Data(contentsOf: URL(fileURLWithPath: identity.privateKeyPath)).write(to: URL(fileURLWithPath: key.privateKeyPath))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.privateKeyPath)
+        var route = jumps, target = target
+        // Revisit the fixture listeners as separate saved hosts to exercise a deep mixed-auth chain.
+        for var hop in jumps {
+            hop.id = UUID(); hop.jumpHosts = [route.last!.id]; route.append(hop)
+        }
+        target.jumpHosts = [route.last!.id]
+        let command = try builder.terminalCommand(for: target, hosts: route, identities: [key])
+        XCTAssertTrue(!command.contains("\n") && !command.contains(askpass.path))
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.currentDirectoryURL = bin
+        process.arguments = ["-fc", command + " 'printf exported-command-ok'"]
+        process.environment = ["PATH": bin.path + ":/usr/bin:/bin", "SHELL": "/bin/zsh",
+                               "SSH_ASKPASS": askpass.path, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output; process.standardError = output
+        try process.run()
+        let response = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 && response.hasSuffix("exported-command-ok") else {
+            fail("Exported SSH command: \(response)"); return
+        }
+        print("PASS 粘贴单行命令经四级私钥/密码跳板登录，密钥路径含空格、单引号和美元符")
+    }
+
     static func run() async throws {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".runtime/integration")
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("fixture.json"))) as! [String: Any]
@@ -41,6 +80,8 @@ enum IntegrationTests {
         let home = try await client.connect()
         XCTAssertEqual(home, "/")
         print("PASS OpenSSH 私钥 → 密码跳板 → 私钥目标，两级跳板与 SFTP 协商（空格/引号/百分号路径）")
+        try testExportedCommand(builder: builder, root: root, identity: identity, jumps: [jump1, jump2],
+                                target: host, askpass: askpass)
         let folder = "/验证-\(UUID().uuidString)"
         try await client.mkdir(folder)
         let local = root.appendingPathComponent("upload.bin")

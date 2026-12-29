@@ -52,7 +52,6 @@ python3 --version
 | `SFTPClient.swift` | SFTP v3 actor；专属 DispatchQueue 执行阻塞管道 IO |
 | `Store.swift`、`Models.swift` | SQLite、Codable 模型、路径与设置 |
 | `HostMetadata.swift`、`PluginSettings.swift`、`BozhouExtensions/` | 通用插件注册、能力发现、启停/卸载/工作空间生命周期、元数据调度 |
-| `BozhouNightHawk/`、`BuiltInPlugins.swift` | 独立 NightHawk 实现；应用唯一供应商注册入口 |
 | `PluginSettingsView.swift`、`MetadataViews.swift` | 声明驱动的插件设置、元数据绑定和展示 |
 | `PasswordCache.swift`、`BozhouAskPass/main.swift` | 逐主机密码复用、认证 UI 与指纹确认 |
 | `WorkspaceLocation.swift` | 在线 SQLite 备份与数据目录切换 |
@@ -108,12 +107,10 @@ sequenceDiagram
 
 ### 连接和异步生命周期
 
-- 插件默认关闭。`BozhouExtensions` 仅依赖 Core；`BozhouNightHawk` 依赖通用插件接口，应用仅在 `BuiltInPlugins.swift` 注册供应商。新增插件开发入口见 `PLUGIN_DEVELOPMENT.md`。核心和通用 UI 不导入供应商模块，不匹配供应商 ID。
+- 插件默认关闭。`BozhouExtensions` 仅依赖 Core；插件模块依赖通用插件接口，应用仅在 `BuiltInPlugins.swift` 注册供应商。新增插件开发入口见 `PLUGIN_DEVELOPMENT.md`。核心和通用 UI 不导入供应商模块，不匹配供应商 ID。
 - `BozhouPlugin` 声明描述、设置和类型化能力；`PluginRegistry` 提供注册、启用、禁用、注销、工作空间停止和退出清理。停用时先使 `PluginContext.isActive` 失效并取消其任务，再调用清理钩子。异步能力交付结果前须校验 context；核心的元数据调度还校验任务 token、provider ID 和 subjectKey。配置变化重建激活上下文，仅字段布局变化不重启查询。注销保留持久化配置，重新注册可复用。
 - `HostMetadataProvider` 是可选能力。只向它传递 `MetadataSubject` 的主机名称、hostname、地址和绑定条件，不传密码、Shell 环境或密钥。没有元数据能力的插件可独立启停；新增终端或 AI 能力必须显式定义受限接口和消费端，不能绕过接口获取 AppModel/Store。
-- NightHawk 使用现有本地 CLI/SSO，显式传 `--env`、`--output json`，不安装、登录或修改 CLI 全局配置。自动候选 `iv-* → i-*` 必须核对该 ECS 的网卡地址、`device_id` 及实例绑定账号；网卡可合法属于其他账号，其关联资源须按网卡记录中的账号分别核对。无可靠 ID 的私网 IP 不自动关联，用户可明确绑定 ID/region/account/env。
-- 查询先取 schema，再使用其 list URL；不硬编码后台接口。动态展开 detail 和全部 ECS list 列，字段标识使用属性路径，数组行号和资源 ID 不作为显示规则键；标签按 tag key 区分，资源来源不得混淆。关联展开仅限 ECS 直接网卡的 ENI/VPC/subnet/EIP，不递归扫描 VPC 主机。
-- 元数据队列串行、主机去重、缓存 15 分钟；实际 CLI 请求间隔至少 1.2 秒，429 统一暂停 60 秒并对该次请求重试一次，等待可取消。CLI 单次超时 20 秒、输出 8 MiB，单主机最多 96 次请求且请求启动窗口 180 秒，直接关联资源最多 16 个，每列表最多 10 页/500 行。展示值合计约 1 MiB、每属性 16 KiB/最多 4000 属性；截断或部分失败必须可见。禁用、删除和切换工作空间取消任务，token 校验拒绝迟到结果。
+- 元数据队列串行、主机去重、缓存 15 分钟。禁用、删除和切换工作空间取消任务，token 校验拒绝迟到结果。
 - `Store.saveMetadata` 在事务中核对当前 `MetadataSubject.key`，仅更新 metadataSnapshots；编辑器通过 `saveHostPreservingObservations` 保留后台采集。`AppSettings.plugins` 保存插件配置和默认字段规则，沿用 `metadataExtensions` JSON 键，兼容读取旧 executable/environments。供应商默认值由插件提供。Host 的 `metadataLayouts` 可覆盖；旧数据缺失扩展字段时使用空字典。
 
 - `TerminalSession.start()` 必须拒绝已关闭或已结束的会话，防止视图排队的迟到启动创建后台进程。
@@ -183,7 +180,6 @@ sequenceDiagram
 
 公开更新检查可显式运行 `.build/debug/BozhouCoreTests --verify-update-feed <新建临时目录>`；原生启动/手动更新界面用 `BOZHOU_VERIFY_UPDATE_UI=1 bash Scripts/test_titlebar.sh`。这两项会访问公开 GitHub，默认回归不联网。
 
-显式授权后的云元数据只读验证：`.build/debug/BozhouCoreTests --verify-metadata <选择器JSON> <新建输出目录>`。JSON 为最多 10 项数组，仅含 `name`、`hostname`、`address`，可选 `resourceID`、`region`、`accountID`、`environment`；不读取或修改真实工作空间，结果仅写指定私有目录，真实数据不得提交。默认单测使用匿名内存 fixture。
 
 集成 fixture 仅在 `127.0.0.1` 创建随机端口，不连接真实服务器。不要并发运行同一工作区的构建或 fixture。原生回归脚本自动创建临时 `BOZHOU_DATA_DIR`；布局测试会启动本地 Zsh，可能读取当前用户配置，需要时使用隔离 HOME/ZDOTDIR。
 

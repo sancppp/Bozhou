@@ -88,6 +88,7 @@ final class AppModel: ObservableObject {
     @Published var sftpHost: Host?
     @Published var error: String?
     @Published var toast: String?
+    @Published var passwordCopyHostID: UUID?
     @Published private(set) var libraryRevision = 0
 
     var builder: ConnectionBuilder {
@@ -169,6 +170,30 @@ final class AppModel: ObservableObject {
     func report(_ error: Error) {
         self.error = error.localizedDescription
         log.write(L10n.tr("Operation failed: \(error.localizedDescription)"), level: .error)
+    }
+    func copySSHCommand(_ host: Host, to clipboard: NSPasteboard = .general) {
+        passwordCopyHostID = nil
+        perform {
+            let command = try builder.terminalCommand(for: host, hosts: hosts, identities: identities)
+            clipboard.clearContents()
+            guard clipboard.setString(command, forType: .string) else {
+                throw BozhouError.invalid(L10n.tr("Could not copy the SSH command"))
+            }
+            notify(L10n.tr("SSH command copied"))
+            if host.authentication == .password && !host.password.isEmpty { passwordCopyHostID = host.id }
+        }
+    }
+    func copySSHPassword(for id: UUID, to clipboard: NSPasteboard = .general) {
+        guard let host = hosts.first(where: { $0.id == id }), host.authentication == .password, !host.password.isEmpty else { return }
+        let item = NSPasteboardItem()
+        item.setString(host.password, forType: .string)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        clipboard.prepareForNewContents(with: .currentHostOnly)
+        if clipboard.writeObjects([item]) {
+            notify(L10n.tr("Password copied"))
+        } else {
+            report(BozhouError.invalid(L10n.tr("Could not copy the password")))
+        }
     }
     func saveHost(_ host: Host) throws {
         var host = host

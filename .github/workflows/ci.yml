@@ -35,6 +35,7 @@ jobs:
       - name: Test regression and native input
         run: |
           bash Scripts/test_regressions.sh
+          bash Scripts/test_hosts.sh
           bash Scripts/test_native.sh
           bash Scripts/test_metadata.sh
           bash Scripts/test_update_install.sh

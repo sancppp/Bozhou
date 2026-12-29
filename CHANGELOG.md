@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Right-click a host in the list or grid and choose **Copy SSH Command** to paste a one-line login command into a local terminal.
+- Password logins with a saved password offer a separate confirmation. **Keep SSH Command** leaves the command intact; **Copy Password** replaces it with just the password on this Mac. Passwords are never embedded in commands.
+- The public build includes the extension framework without bundled providers.
+
 ## 1.3.1
 
 ### Update installation and restart
@@ -16,13 +22,11 @@
 
 ## 1.3.0
 
-### Host information and optional ECS metadata
+### Host information
 
 - Summarize the operating system, CPU model and logical CPU count, and available memory at login in GiB; parse existing raw system information when loading older workspaces.
-- Add an optional NightHawk CLI extension for Volcengine ECS details and directly related network resources, using the existing local CLI and SSO login.
-- Verify instance, network interface and account associations, support explicit instance bindings, and show collection limits or partial failures.
 - Choose and reorder metadata fields for the workspace or individual hosts. Display enabled cloud metadata before the operating system in Quick Look.
-- Search system details, notes, jump hosts and all cached properties of enabled metadata extensions, including VPC information.
+- Search system details, notes, jump hosts and all cached properties of enabled metadata extensions.
 
 ### Session arrangement
 
@@ -32,7 +36,7 @@
 
 ### Extension framework and reliability
 
-- Introduce a capability-based plugin registry with registration, activation, deactivation, workspace switching and unregistration. Keep NightHawk in its own module and document how to add plugins.
+- Introduce a capability-based plugin registry with registration, activation, deactivation, workspace switching and unregistration. Document how to add plugins.
 - Cancel plugin work on disable or workspace changes and reject stale metadata results without overwriting newer host observations.
 - Refresh active history and pin searches when background records arrive, reject key-import results from a previous workspace, and limit host actions to visible selections.
 - Preserve visible OSC hyperlink text in recorded output and clear hidden terminal command targets when returning to the workspace.

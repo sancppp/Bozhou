@@ -27,7 +27,7 @@ public struct ConnectionBuilder {
         guard !host.name.trimmingCharacters(in: .whitespaces).isEmpty else { throw BozhouError.invalid(L10n.tr("Enter a host name")) }
         guard validAddress(host.address) else { throw BozhouError.invalid(L10n.tr("Host address must be a domain name, IPv4 or IPv6 address")) }
         guard (1...65535).contains(host.port) else { throw BozhouError.invalid(L10n.tr("Port must be between 1 and 65535")) }
-        guard !host.username.isEmpty, host.username.range(of: #"^[a-zA-Z0-9_.@\\-]+$"#, options: .regularExpression) != nil,
+        guard !host.username.isEmpty, host.username.range(of: #"^[a-zA-Z0-9_.@\\-]+\z"#, options: .regularExpression) != nil,
               !host.username.hasPrefix("-") else { throw BozhouError.invalid(L10n.tr("Enter a valid SSH username")) }
         if host.authentication == .identity {
             guard let key = identities.first(where: { $0.id == host.identityID }) else { throw BozhouError.invalid(L10n.tr("Select a private key first")) }
@@ -70,7 +70,7 @@ public struct ConnectionBuilder {
         return result
     }
 
-    public func build(host: Host, hosts: [Host], identities: [Identity], sftp: Bool = false) throws -> SSHLaunch {
+    private func validatedRoute(for host: Host, hosts: [Host], identities: [Identity]) throws -> [Host] {
         try validate(host, hosts: hosts, identities: identities)
         let chain = try chain(for: host, hosts: hosts)
         for hop in chain { try validate(hop, hosts: hosts, identities: identities) }
@@ -78,6 +78,11 @@ public struct ConnectionBuilder {
         guard !chain.dropFirst().contains(where: { $0.proxy != nil }) else {
             throw BozhouError.invalid(L10n.tr("A network proxy can only be configured on the first jump host"))
         }
+        return chain + [host]
+    }
+
+    public func build(host: Host, hosts: [Host], identities: [Identity], sftp: Bool = false) throws -> SSHLaunch {
+        let route = try validatedRoute(for: host, hosts: hosts, identities: identities)
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let directory = paths.sessions.appendingPathComponent(token, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -101,7 +106,6 @@ public struct ConnectionBuilder {
                 NumberOfPasswordPrompts 3
 
             """
-            let route = chain + [host]
             for (index, item) in route.enumerated() {
                 config += "\nHost bz-\(index)\n    HostName \(item.address)\n    User \(item.username)\n    Port \(item.port)\n"
                 if let alias = hostKeyAlias(for: Array(route.prefix(index + 1))) {
@@ -135,7 +139,7 @@ public struct ConnectionBuilder {
                 if index > 0 {
                     // OpenSSH's implicit -J command does not quote its -F path. Build one
                     // shell-quoted command per hop; each child inherits its own credential ID.
-                    let previous = chain[index - 1]
+                    let previous = route[index - 1]
                     let args = ["/usr/bin/env", "BOZHOU_AUTH_HOST=\(previous.id.uuidString)",
                                 "/usr/bin/ssh", "-F", configURL.path, "-W"]
                     let command = args.map { shellQuote($0).replacingOccurrences(of: "%", with: "%%") }.joined(separator: " ")
@@ -160,13 +164,10 @@ public struct ConnectionBuilder {
             FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
             var args = ["-E", logURL.path, "-F", configURL.path]
             if sftp {
-                args += ["-T", "-s", "bz-\(chain.count)", "sftp"]
+                args += ["-T", "-s", "bz-\(route.count - 1)", "sftp"]
             } else {
-                if host.forwards.contains(where: \.enabled) {
-                    args += ["-o", "ExitOnForwardFailure=yes"]
-                    for forward in host.forwards where forward.enabled { args += ["-L", forward.specification] }
-                }
-                args += ["-tt", "bz-\(chain.count)", ShellIntegration.bootstrap(host: host, token: token)]
+                args += forwardingArguments(for: host)
+                args += ["-tt", "bz-\(route.count - 1)", ShellIntegration.bootstrap(host: host, token: token)]
             }
             var launch = SSHLaunch(arguments: args, environment: env, directory: directory, token: token, logURL: logURL)
             launch.knownHostsURL = paths.knownHosts
@@ -178,6 +179,70 @@ public struct ConnectionBuilder {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+
+    private func forwardingArguments(for host: Host) -> [String] {
+        let forwards = host.forwards.filter(\.enabled)
+        return forwards.isEmpty ? [] : ["-o", "ExitOnForwardFailure=yes"] + forwards.flatMap { ["-L", $0.specification] }
+    }
+
+    /// A standalone login command for the user's terminal; no session files or AskPass.
+    public func terminalCommand(for host: Host, hosts: [Host], identities: [Identity]) throws -> String {
+        let route = try validatedRoute(for: host, hosts: hosts, identities: identities)
+        func word(_ value: String) -> String {
+            value.range(of: #"^[A-Za-z0-9_./:@,=+-]+\z"#, options: .regularExpression) != nil ? value : shellQuote(value)
+        }
+        var via: [String] = [], assignments: [String] = []
+        for (index, node) in route.enumerated() {
+            let destination = "\(node.username)@\(node.address)"
+            let last = index == route.count - 1
+            if index == 0, !last, node.authentication == .agent, node.proxy == nil,
+               !node.username.contains("\\"), !node.username.contains("@") {
+                let address = node.address.contains(":") ? "[\(node.address)]" : node.address
+                via = ["-J", "\(node.username)@\(address)" + (node.port == 22 ? "" : ":\(node.port)")]
+                continue
+            }
+            var args = ["ssh"]
+            if node.port != 22 { args += ["-p", String(node.port)] }
+            switch node.authentication {
+            case .agent: break // The terminal's SSH client already uses its local agent.
+            case .password: args += ["-o", "PreferredAuthentications=keyboard-interactive,password"]
+            case .identity:
+                let key = identities.first { $0.id == node.identityID }!
+                args += ["-i", key.privateKeyPath, "-o", "IdentitiesOnly=yes"]
+            case .kerberos:
+                args += ["-o", "GSSAPIAuthentication=yes", "-o", "GSSAPIDelegateCredentials=no",
+                         "-o", "PreferredAuthentications=gssapi-with-mic"]
+            }
+            if let alias = hostKeyAlias(for: Array(route.prefix(index + 1))) {
+                args += ["-o", "HostKeyAlias=" + alias]
+            }
+            if let proxy = node.proxy {
+                let address = proxy.host.contains(":") ? "[\(proxy.host)]" : proxy.host
+                let nc = ["/usr/bin/nc", "-X", proxy.kind == .socks5 ? "5" : "connect",
+                          "-x", "\(address):\(proxy.port)", node.address, String(node.port)]
+                args += ["-o", "ProxyCommand=" + nc.map(word).joined(separator: " ")]
+            }
+            args += via
+            if last {
+                args += forwardingArguments(for: node) + [destination]
+                return (assignments + args.map(word)).joined(separator: " ")
+            }
+            // -J does not pass identity, Kerberos or proxy options to its child ssh.
+            let next = route[index + 1]
+            args += ["-W", "[\(next.address)]:\(next.port)", destination]
+            let hop = args.map(word).joined(separator: " ")
+            if index + 2 < route.count && via.first == "-o" {
+                // Bound quoting depth on long chains. Each child shell reads one
+                // literal command from its inherited environment, exactly once.
+                let name = "BOZHOU_JUMP_\(index)"
+                assignments.append(name + "=" + shellQuote(hop))
+                via = ["-o", "ProxyCommand=/bin/sh -c \"$\(name)\""]
+            } else {
+                via = ["-o", "ProxyCommand=" + hop]
+            }
+        }
+        preconditionFailure("A validated route includes the destination")
     }
 
     private func hostKeyAlias(for route: [Host]) -> String? {
@@ -200,7 +265,7 @@ public struct ConnectionBuilder {
 
     private func validAddress(_ value: String) -> Bool {
         !value.isEmpty && !value.hasPrefix("-") &&
-        value.range(of: #"^[A-Za-z0-9_:][A-Za-z0-9_.:-]*$"#, options: .regularExpression) != nil
+        value.range(of: #"^[A-Za-z0-9_:][A-Za-z0-9_.:-]*\z"#, options: .regularExpression) != nil
     }
     private func safeConfigPath(_ value: String) -> Bool {
         !value.contains(where: { $0.isNewline || $0 == "\0" || $0 == "\"" || $0 == "%" || $0 == "\\" })

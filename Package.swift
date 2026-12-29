@@ -20,10 +20,9 @@ let package = Package(
             .copy("Resources/bash-preexec.sh"), .process("Resources/Localization")
         ]),
         .target(name: "BozhouExtensions", dependencies: ["BozhouCore"]),
-        .target(name: "BozhouNightHawk", dependencies: ["BozhouCore", "BozhouExtensions"]),
-        .executableTarget(name: "Bozhou", dependencies: ["BozhouCore", "BozhouExtensions", "BozhouNightHawk", "SwiftTerm"]),
+        .executableTarget(name: "Bozhou", dependencies: ["BozhouCore", "BozhouExtensions", "SwiftTerm"]),
         .executableTarget(name: "BozhouAskPass", dependencies: ["BozhouCore"]),
         .executableTarget(name: "BozhouUpdater", dependencies: ["BozhouCore"]),
-        .executableTarget(name: "BozhouCoreTests", dependencies: ["BozhouCore", "BozhouExtensions", "BozhouNightHawk"], path: "Tests/BozhouCoreTests")
+        .executableTarget(name: "BozhouCoreTests", dependencies: ["BozhouCore", "BozhouExtensions"], path: "Tests/BozhouCoreTests")
     ]
 )
